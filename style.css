@@ -468,6 +468,32 @@ body { padding-bottom: 170px; }
   touch-action: none;          /* 그리는 동안 화면이 스크롤되지 않게 */
   cursor: crosshair;
 }
+.ed-layer.picking { cursor: copy; }
+.swatch.dropper { margin-left: 4px; }
+/* 스포이트 돋보기: 손가락에 가리지 않게 누른 곳 위쪽에 띄운다 */
+.ed-loupe {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 28px));
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none;
+  line-height: 1;
+  z-index: 5;
+}
+.ed-loupe.below { transform: translate(-50%, 28px); }
+.ed-loupe[hidden] { display: none; }
+.ed-loupe i {
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px #333, 0 2px 8px rgba(0,0,0,0.5);
+}
+.ed-loupe span {
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(0,0,0,0.75); color: #fff;
+  font-size: 0.75rem;
+  font-family: monospace;
+}
 .ed-layer .mask { outline: 2px dashed #ff6b57; }
 .ed-layer .mask.sel { outline: 3px solid #4fc3ff; }
 .ed-layer .mask.drawing { opacity: 0.6; }

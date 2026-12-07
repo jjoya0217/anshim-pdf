@@ -1065,6 +1065,7 @@ function closeEditor() {
 async function showEditorPage(pos) {
   ed.pos = pos;
   ed.sel = null;
+  if (ed.picking) setPicking(false);
   const p = state.pages[pos];
   const file = state.files.find((f) => f.id === p.fileId);
   ed.title.textContent = `${pos + 1}쪽 / ${state.pages.length}쪽`;
@@ -1160,7 +1161,9 @@ function addLineHandles(hit, it, p) {
 function updateHint() {
   const t = toolState.tool;
   let msg;
-  if (ed.sel) {
+  if (ed.picking) {
+    msg = '색을 가져올 곳을 누르세요. 누른 채 움직이면 색을 미리 볼 수 있습니다. (스포이트를 다시 누르면 취소)';
+  } else if (ed.sel) {
     const it = selItem();
     msg = it?.type === 'text'
       ? '끌어서 옮기기 · 오른쪽 아래 손잡이로 크기 조절 · 한 번 더 누르면 내용 고치기'
@@ -1195,18 +1198,83 @@ function renderToolUi() {
 
 function renderColorUi() {
   const tool = TOOLS[toolState.tool];
-  const current = toolState.color[toolState.tool];
+  const current = toolState.color[toolState.tool].toLowerCase();
   ed.colors.innerHTML = '<span>색</span>';
-  for (const [hex, name] of tool.colors) {
+  const addSwatch = (hex, name) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'swatch' + (hex === current ? ' on' : '');
+    b.className = 'swatch' + (hex.toLowerCase() === current && !ed.picking ? ' on' : '');
     b.dataset.color = hex;
     const i = document.createElement('i');
     i.style.background = hex;
     b.append(i, name);
     ed.colors.appendChild(b);
+  };
+  for (const [hex, name] of tool.colors) addSwatch(hex, name);
+  // 스포이트로 가져온 색처럼 정해진 색이 아니면 따로 보여 준다
+  if (!tool.colors.some(([hex]) => hex.toLowerCase() === current)) addSwatch(current, '가져온 색');
+  const pick = document.createElement('button');
+  pick.type = 'button';
+  pick.className = 'swatch dropper' + (ed.picking ? ' on' : '');
+  pick.dataset.act = 'pick';
+  pick.title = '페이지에서 색 가져오기';
+  pick.textContent = '💧 스포이트';
+  ed.colors.appendChild(pick);
+}
+
+// 지금 도구의 색을 바꾸고, 선택한 것이 있으면 그 색도 바꾼다
+function applyColor(hex) {
+  toolState.color[toolState.tool] = hex;
+  const target = selItem() || selMask();
+  if (target) {
+    target.color = hex;
+    ed.changed = true;
   }
+}
+
+// ---- 스포이트: 페이지에서 색 가져오기 ----
+//  스포이트 단추를 누른 뒤 페이지를 누르면 그 자리의 색을 가져온다.
+//  누른 채 움직이면 손가락 위에 돋보기 동그라미로 색을 미리 보여 주고, 손을 뗄 때 정한다.
+ed.picking = false;
+const loupe = document.createElement('div');
+loupe.className = 'ed-loupe';
+loupe.hidden = true;
+loupe.innerHTML = '<i></i><span></span>';
+ed.sheet.appendChild(loupe);
+
+function setPicking(on) {
+  ed.picking = on;
+  ed.layer.classList.toggle('picking', on);
+  if (!on) loupe.hidden = true;
+  renderColorUi();
+  updateHint();
+}
+
+const toHex = (r, g, b) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+
+function samplePageColor(pt) {
+  const p = state.pages[ed.pos];
+  // 그 자리에 가림 상자가 덮여 있으면 그 색 (맨 위의 것부터)
+  for (let i = p.masks.length - 1; i >= 0; i--) {
+    const r = toDisplay(p.masks[i], p.rot);
+    if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) return p.masks[i].color.toLowerCase();
+  }
+  // 아니면 화면에 그려진 페이지의 그 점 색
+  const c = ed.canvas;
+  const x = Math.min(c.width - 1, Math.floor(pt.x * c.width));
+  const y = Math.min(c.height - 1, Math.floor(pt.y * c.height));
+  const [r, g, b, a] = c.getContext('2d').getImageData(x, y, 1, 1).data;
+  return a === 0 ? '#ffffff' : toHex(r, g, b);
+}
+
+function showLoupe(pt) {
+  const hex = samplePageColor(pt);
+  loupe.hidden = false;
+  loupe.style.left = pt.x * 100 + '%';
+  loupe.style.top = pt.y * 100 + '%';
+  loupe.classList.toggle('below', pt.y < 0.15);   // 맨 위쪽이면 손가락 아래에 보여 준다
+  loupe.querySelector('i').style.background = hex;
+  loupe.querySelector('span').textContent = hex.toUpperCase();
 }
 
 function renderProps() {
@@ -1245,21 +1313,20 @@ ed.tools.addEventListener('click', (e) => {
   if (!b) return;
   toolState.tool = b.dataset.tool;
   ed.sel = null;
+  ed.picking = false;
+  ed.layer.classList.remove('picking');
   renderToolUi();
   drawEditorLayer();
 });
 
 ed.colors.addEventListener('click', (e) => {
+  if (e.target.closest('button[data-act="pick"]')) { setPicking(!ed.picking); return; }
   const b = e.target.closest('button[data-color]');
   if (!b) return;
-  toolState.color[toolState.tool] = b.dataset.color;
-  // 선택한 것이 있으면 그 색도 바꾼다
-  const target = selItem() || selMask();
-  if (target) {
-    target.color = b.dataset.color;
-    ed.changed = true;
-    drawEditorLayer();
-  }
+  ed.picking = false;
+  ed.layer.classList.remove('picking');
+  applyColor(b.dataset.color);
+  drawEditorLayer();
   renderColorUi();
 });
 
@@ -1300,6 +1367,13 @@ function layerPoint(e) {
 ed.layer.addEventListener('pointerdown', (e) => {
   const p = state.pages[ed.pos];
   const start = layerPoint(e);
+  if (ed.picking) {
+    // 스포이트: 그려 둔 것 위를 눌러도 선택하지 않고 색만 가져온다
+    ed.layer.setPointerCapture(e.pointerId);
+    drag = { mode: 'pick', pt: start };
+    showLoupe(start);
+    return;
+  }
   const handle = e.target.closest('.handle');
   const hit = e.target.closest('[data-kind]');
   ed.layer.setPointerCapture(e.pointerId);
@@ -1349,6 +1423,11 @@ ed.layer.addEventListener('pointerdown', (e) => {
 ed.layer.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const pt = layerPoint(e);
+  if (drag.mode === 'pick') {
+    drag.pt = pt;
+    showLoupe(pt);
+    return;
+  }
   if (drag.mode === 'draw') {
     drag.end = pt;
     drawPreview();
@@ -1431,6 +1510,12 @@ function endDrag() {
     addTextAt(d.start);
     return;
   }
+  if (d.mode === 'pick') {
+    applyColor(samplePageColor(d.pt));
+    setPicking(false);      // 한 번 가져오면 스포이트는 꺼진다
+    drawEditorLayer();
+    return;
+  }
   if (d.mode === 'draw') {
     const { tool, start, end } = d;
     const color = toolState.color[tool];
@@ -1469,7 +1554,11 @@ function endDrag() {
   drawEditorLayer();
 }
 ed.layer.addEventListener('pointerup', endDrag);
-ed.layer.addEventListener('pointercancel', () => { if (drag?.mode === 'tap') drag = null; endDrag(); });
+ed.layer.addEventListener('pointercancel', () => {
+  if (drag?.mode === 'pick') { drag = null; loupe.hidden = true; return; }
+  if (drag?.mode === 'tap') drag = null;
+  endDrag();
+});
 
 // 글씨 넣기: 누른 곳이 글씨 상자의 왼쪽 위가 된다
 async function addTextAt(pt) {
@@ -1533,6 +1622,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') textDlg.cancel.click();
     return;
   }
+  if (e.key === 'Escape' && ed.picking) { drag = null; setPicking(false); return; }
   if (e.key === 'Escape') closeEditor();
   if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) ed.delSel.click();
 });
