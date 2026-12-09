@@ -845,12 +845,36 @@ function renderToolbar() {
 //  p.items : 글씨·도형
 //     사각형·원·형광펜 { type: 'rect'|'ellipse'|'highlight', x, y, w, h, color, width }
 //     선·화살표        { type: 'line'|'arrow', x1, y1, x2, y2, color, width }
-//     글씨             { type: 'text', x, y, rot0, size, color, bold, text }
+//     글씨             { type: 'text', x, y, rot0, size, color, bold, font, text }
+//        - font  : 'nanum'(나눔고딕, 없으면 이것) | 'hcr'(함초롬바탕)
 //        - x, y  : 글씨 상자 왼쪽 위 (돌리기 전 기준 비율)
 //        - rot0  : 글씨를 넣을 때 페이지가 돌아가 있던 각도 (그때 화면에서 똑바로 보이도록)
 //        - size  : 글자 크기 (pt, PDF 단위)
 
-const TEXT_FONT = 'AnshimNanum';   // style.css의 @font-face 이름 (나눔고딕)
+// 글씨 글꼴: css = style.css의 @font-face 이름
+//  - 나눔고딕: 웹앱 폴더(lib/fonts)에 들어 있다.
+//  - 함초롬바탕: 웹앱에 넣지 않고(용량 28MB·배포 조건) 이 컴퓨터에 설치된 글꼴을 쓴다. (한글 프로그램을 설치하면 함께 설치됨)
+const FONTS = {
+  nanum: { name: '나눔고딕', css: 'AnshimNanum' },
+  hcr:   { name: '함초롬바탕', css: 'AnshimHCR' },
+};
+const fontKeyOf = (it) => (it.font === 'hcr' ? 'hcr' : 'nanum');
+const fontCss = (it) => FONTS[fontKeyOf(it)].css;
+
+// 화면에 그리기 전에 글꼴을 준비한다. 함초롬바탕이 이 컴퓨터에 있는지도 여기서 알아낸다.
+let hcrInstalled = null;   // null = 아직 모름
+async function loadTextFonts() {
+  const nanum = Promise.all([document.fonts.load('400 16px AnshimNanum'), document.fonts.load('700 16px AnshimNanum')]).catch(() => {});
+  if (hcrInstalled === null) {
+    try {
+      const faces = await document.fonts.load('400 16px AnshimHCR', '가');
+      hcrInstalled = faces.some((f) => f.status === 'loaded');
+      if (hcrInstalled) await document.fonts.load('700 16px AnshimHCR', '가').catch(() => {});
+    } catch { hcrInstalled = false; }
+  }
+  await nanum;
+}
+
 const TEXT_ASC = 0.85;             // 글씨 상자 위쪽 → 첫 줄 기준선까지 (글자 크기에 대한 비율)
 const TEXT_LH = 1.3;               // 줄 간격 (글자 크기에 대한 비율)
 const HL_OPACITY = 0.35;           // 형광펜 투명도
@@ -871,6 +895,7 @@ const toolState = {
   width: 2,
   size: 14,
   bold: false,
+  font: 'nanum',
 };
 
 // ---- 좌표 변환 (돌리기 전 기준 ↔ 화면 기준) ----
@@ -931,7 +956,7 @@ async function ensureSize(p) {
 // 글씨 줄 너비 재기 (pt). 같은 글꼴로 재므로 화면과 저장 파일의 크기가 같다.
 const measureCtx = document.createElement('canvas').getContext('2d');
 function textBoxPt(it) {
-  measureCtx.font = `${it.bold ? 700 : 400} ${it.size}px ${TEXT_FONT}`;
+  measureCtx.font = `${it.bold ? 700 : 400} ${it.size}px ${fontCss(it)}`;
   const lines = it.text.split('\n');
   const w = Math.max(...lines.map((l) => measureCtx.measureText(l).width), it.size * 0.5);
   return { w, h: lines.length * it.size * TEXT_LH, lines };
@@ -1003,7 +1028,7 @@ function itemsSvg(p) {
     } else if (it.type === 'text') {
       const g = textDisplayGeom(it, p);
       const t = svgEl('text', {
-        'font-family': TEXT_FONT, 'font-size': it.size, 'font-weight': it.bold ? 700 : 400, fill: it.color,
+        'font-family': fontCss(it), 'font-size': it.size, 'font-weight': it.bold ? 700 : 400, fill: it.color,
         transform: `translate(${g.ax} ${g.ay}) rotate(${g.ang})`,
       });
       g.box.lines.forEach((line, k) => {
@@ -1051,7 +1076,8 @@ async function openEditorForSelection() {
   document.body.style.overflow = 'hidden';
   renderToolUi();
   // 글씨를 정확히 재려면 글꼴이 먼저 준비되어야 한다 (처음 한 번만 내려받음, 같은 웹앱 폴더에서)
-  try { await Promise.all([document.fonts.load(`400 16px ${TEXT_FONT}`), document.fonts.load(`700 16px ${TEXT_FONT}`)]); } catch { /* 글꼴이 없어도 계속 */ }
+  await loadTextFonts();
+  renderProps();          // 함초롬바탕 설치 여부를 알게 됐으니 글꼴 단추를 다시 그린다
   showEditorPage(pos);
 }
 
@@ -1299,6 +1325,16 @@ function renderProps() {
     ed.props.appendChild(s);
     add('가+', 'bigger');
     add('굵게', 'bold', bold);
+    const font = it ? fontKeyOf(it) : toolState.font;
+    for (const [key, f] of Object.entries(FONTS)) {
+      add(f.name, 'font-' + key, font === key);
+      const b = ed.props.lastElementChild;
+      b.style.fontFamily = f.css;
+      if (key === 'hcr' && hcrInstalled === false && font !== 'hcr') {
+        b.disabled = true;
+        b.title = '이 컴퓨터에 함초롬바탕 글꼴이 없습니다. (한글 프로그램을 설치하면 함께 설치됩니다)';
+      }
+    }
     if (it) add('내용 고치기', 'edit');
   } else if (t === 'rect' || t === 'ellipse' || t === 'line' || t === 'arrow') {
     const w = selItem()?.width ?? toolState.width;
@@ -1340,6 +1376,10 @@ ed.props.addEventListener('click', (e) => {
     if (it) { it.size = next(it.size); ed.changed = true; } else toolState.size = next(toolState.size);
   } else if (act === 'bold') {
     if (it) { it.bold = !it.bold; ed.changed = true; } else toolState.bold = !toolState.bold;
+  } else if (act.startsWith('font-')) {
+    const font = act.slice(5);
+    if (it) { it.font = font; ed.changed = true; }
+    toolState.font = font;   // 다음에 넣을 글씨도 같은 글꼴로
   } else if (act === 'edit' && it) {
     askText('글씨 고치기', it.text).then((text) => {
       if (text !== null && text.trim()) { it.text = text; ed.changed = true; }
@@ -1568,7 +1608,7 @@ async function addTextAt(pt) {
   const A = ptToBase(pt.x, pt.y, p.rot);
   p.items.push({
     type: 'text', x: A.x, y: A.y, rot0: p.rot,
-    size: toolState.size, color: toolState.color.text, bold: toolState.bold, text,
+    size: toolState.size, color: toolState.color.text, bold: toolState.bold, font: toolState.font, text,
   });
   ed.sel = { kind: 'item', i: p.items.length - 1 };
   ed.changed = true;
@@ -1709,6 +1749,14 @@ function newSession(fileName, pages) {
 
 async function savePdf() {
   if (!state.pages.length) return;
+  // 함초롬바탕 글씨가 있으면 글꼴 파일부터 준비한다
+  //  (설치된 글꼴을 묻는 창은 단추를 누른 직후에만 띄울 수 있어서 가장 먼저 한다)
+  const missing = hcrMissing(exportTargets());
+  if (missing.length) {
+    await queryHcr(missing);
+    const still = hcrMissing(exportTargets());
+    if (still.length) { showHcrPicker(still); return; }
+  }
   const fileName = cleanName(els.nameInput.value);
   els.nameInput.value = fileName.replace(/\.pdf$/, '');
   // 선택한 쪽이 있으면 그 쪽만(화면 순서대로), 없으면 전체를 저장한다
@@ -2054,18 +2102,106 @@ async function fontBytes(bold) {
   return fontFiles[name];
 }
 
-// 이 PDF에 필요한 글꼴을 넣는다.
-//  ※ '쓴 글자만 골라 넣기(subset)'를 하면 나눔고딕의 한글이 빈칸으로 나와서(조합형 글자 조각이 빠짐)
+// 이 PDF에 필요한 글꼴을 넣는다. 결과: { 'nanum-regular': 글꼴, 'hcr-bold': 글꼴, … }
+//  ※ 나눔고딕: '쓴 글자만 골라 넣기(subset)'를 하면 한글이 빈칸으로 나와서(조합형 글자 조각이 빠짐)
 //     글꼴 전체를 넣는다. 글씨가 있는 PDF는 약 0.75MB(굵게도 쓰면 +0.75MB) 커진다.
+//  ※ 함초롬바탕: 글꼴 전체가 약 28MB라서 쓴 글자만 넣는다 (시험해 보니 한글이 정상으로 나온다, 몇 KB).
 async function embedFonts(out, pages) {
   const texts = pages.flatMap((p) => p.items.filter((it) => it.type === 'text'));
   if (!texts.length) return null;
   await loadFontkit();
   out.registerFontkit(window.fontkit);
   const fonts = {};
-  if (texts.some((t) => !t.bold)) fonts.regular = await out.embedFont(await fontBytes(false), { subset: false });
-  if (texts.some((t) => t.bold)) fonts.bold = await out.embedFont(await fontBytes(true), { subset: false });
+  for (const t of texts) {
+    const style = t.bold ? 'bold' : 'regular';
+    const key = fontKeyOf(t) + '-' + style;
+    if (fonts[key]) continue;
+    if (fontKeyOf(t) === 'hcr') {
+      if (!hcrBytes[style]) throw new Error('함초롬바탕 글꼴 파일을 읽지 못했습니다');
+      fonts[key] = await out.embedFont(hcrBytes[style], { subset: true });
+    } else {
+      fonts[key] = await out.embedFont(await fontBytes(t.bold), { subset: false });
+    }
+  }
   return fonts;
+}
+
+// ---- 함초롬바탕 글꼴 파일 얻기 (PDF에 넣으려면 글꼴 파일 자체가 필요하다) ----
+//  ① 브라우저에게 이 컴퓨터에 설치된 글꼴을 달라고 한다 (크롬·엣지: 처음 한 번 '글꼴 사용 허용'을 묻는다)
+//  ② 안 되면 사용자가 글꼴 파일(C:\Windows\Fonts\HANBatang.ttf)을 직접 고른다
+//  글꼴 파일은 이 브라우저 메모리 안에서만 쓰고 어디에도 보내지 않는다.
+const hcrBytes = {};   // 'regular' | 'bold' → 글꼴 파일 바이트
+const HCR_PS = { regular: 'HCRBatang', bold: 'HCRBatang-Bold' };
+const HCR_FILE = { regular: 'HANBatang.ttf', bold: 'HANBatangB.ttf' };
+
+// 저장할 쪽들에 필요한데 아직 없는 함초롬바탕 글꼴 ('regular' / 'bold')
+function hcrMissing(pages) {
+  const need = new Set();
+  for (const p of pages) for (const it of p.items) {
+    if (it.type === 'text' && fontKeyOf(it) === 'hcr') need.add(it.bold ? 'bold' : 'regular');
+  }
+  return [...need].filter((s) => !hcrBytes[s]);
+}
+
+async function queryHcr(styles) {
+  if (!window.queryLocalFonts) return;
+  try {
+    const list = await window.queryLocalFonts({ postscriptNames: styles.map((s) => HCR_PS[s]) });
+    for (const f of list) {
+      const style = Object.keys(HCR_PS).find((s) => HCR_PS[s] === f.postscriptName);
+      if (style && !hcrBytes[style]) hcrBytes[style] = new Uint8Array(await (await f.blob()).arrayBuffer());
+    }
+  } catch (err) {
+    console.warn('설치된 글꼴을 읽지 못했습니다 (허용하지 않았거나 지원하지 않는 브라우저).', err);
+  }
+}
+
+// 사용자가 고른 글꼴 파일을 읽어, 함초롬바탕 보통/굵게인지 확인해서 넣어 둔다
+function pickHcrFiles() {
+  return new Promise((done) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.ttf,.otf,font/ttf,font/otf';
+    input.multiple = true;
+    input.addEventListener('change', async () => {
+      const wrong = [];
+      await loadFontkit();
+      for (const file of input.files) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const style = Object.keys(HCR_PS).find((s) => HCR_PS[s] === window.fontkit.create(bytes).postscriptName);
+          if (style) hcrBytes[style] = bytes;
+          else wrong.push(file.name);
+        } catch { wrong.push(file.name); }
+      }
+      done(wrong);
+    });
+    input.click();
+  });
+}
+
+// 함초롬바탕 글꼴 파일을 얻지 못했을 때: 이유와 직접 고르는 방법을 보여 준다
+function showHcrPicker(missing, wrong = []) {
+  const files = missing.map((s) => HCR_FILE[s]).join(', ');
+  const lines = [
+    '함초롬바탕 글씨를 PDF에 넣으려면 이 컴퓨터의 글꼴 파일이 필요합니다.',
+    `아래 단추를 눌러 ${files} 을(를) 골라 주세요. 파일 이름 칸에 C:\\Windows\\Fonts\\${HCR_FILE[missing[0]]} 를 그대로 입력해도 됩니다.`,
+    '글꼴 파일은 이 브라우저 안에서만 쓰이고 어디에도 전송되지 않습니다.',
+  ];
+  if (wrong.length) lines.unshift(`⚠ 고른 파일(${wrong.join(', ')})은 함초롬바탕 글꼴이 아닙니다.`);
+  showSaveMsg(lines.join('\n'), 'warn');
+  els.savePanel.innerHTML = '';
+  addOption('함초롬바탕 글꼴 파일 고르기', files + (missing.length > 1 ? ' (두 파일을 함께 고르세요)' : ''), async () => {
+    const bad = await pickHcrFiles();
+    const still = hcrMissing(exportTargets());
+    if (still.length) showHcrPicker(still, bad);
+    else savePdf();
+  });
+  const tip = document.createElement('p');
+  tip.className = 'hint';
+  tip.textContent = '또는 편집 화면에서 글씨의 글꼴을 나눔고딕으로 바꾼 뒤 저장해도 됩니다.';
+  els.savePanel.appendChild(tip);
+  els.savePanel.hidden = false;
 }
 
 function hexToRgb(hex) {
@@ -2098,7 +2234,7 @@ function drawItemsPdf(page, items, g, W, H, R, fonts) {
       line(x1, y1, x2, y2);
       if (it.type === 'arrow') for (const [hx, hy] of arrowHead(x1, y1, x2, y2, it.width)) line(x2, y2, hx, hy);
     } else if (it.type === 'text' && fonts) {
-      const font = it.bold ? fonts.bold : fonts.regular;
+      const font = fonts[fontKeyOf(it) + (it.bold ? '-bold' : '-regular')];
       // 돌리기 전 기준에서 글씨의 '아래쪽' 방향 (글씨를 넣을 때 화면에서 똑바로 보이도록 rot0만큼 기울어 있음)
       const th = (-it.rot0 * Math.PI) / 180;
       const downX = -Math.sin(th), downY = Math.cos(th);
@@ -2149,7 +2285,7 @@ function drawItemsCanvas(ctx, p, scale) {
       const gm = textDisplayGeom(it, p);
       ctx.translate(gm.ax * scale, gm.ay * scale);
       ctx.rotate((gm.ang * Math.PI) / 180);
-      ctx.font = `${it.bold ? 700 : 400} ${it.size * scale}px ${TEXT_FONT}`;
+      ctx.font = `${it.bold ? 700 : 400} ${it.size * scale}px ${fontCss(it)}`;
       gm.box.lines.forEach((line, k) => ctx.fillText(line, 0, it.size * (TEXT_ASC + k * TEXT_LH) * scale));
     }
     ctx.restore();
@@ -2406,7 +2542,7 @@ async function pageImage(p, fmt, dpi) {
   // 글씨·도형 그리기 (글꼴이 준비된 뒤에)
   if (p.items.length) {
     await ensureSize(p);
-    try { await Promise.all([document.fonts.load(`400 16px ${TEXT_FONT}`), document.fonts.load(`700 16px ${TEXT_FONT}`)]); } catch { /* 계속 */ }
+    await loadTextFonts();
     drawItemsCanvas(ctx, p, dpi / 72);
   }
 

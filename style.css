@@ -11,6 +11,17 @@
   font-weight: 700;
   font-display: swap;
 }
+/* 함초롬바탕: 웹앱에 넣지 않고 이 컴퓨터에 설치된 글꼴을 쓴다 (한글 프로그램과 함께 설치됨) */
+@font-face {
+  font-family: 'AnshimHCR';
+  src: local('HCR Batang'), local('HCRBatang'), local('함초롬바탕');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'AnshimHCR';
+  src: local('HCR Batang Bold'), local('HCRBatang-Bold'), local('함초롬바탕 Bold');
+  font-weight: 700;
+}
 
 /* 안심 PDF 도구 - 기본 화면 스타일 */
 
@@ -640,6 +651,7 @@ body { padding-bottom: 170px; }
   cursor: pointer;
 }
 .prop.on { background: #2f4a42; border-color: #7fd1b5; }
+.prop:disabled { opacity: 0.4; cursor: not-allowed; }
 .prop-val { min-width: 40px; text-align: center; font-size: 0.85rem; }
 
 /* ---------- 머리말 링크 ---------- */
