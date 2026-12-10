@@ -4,7 +4,7 @@
 // 하는 일: 웹앱 '프로그램 파일'을 브라우저에 보관해 두었다가, 인터넷이 없어도 쓸 수 있게 한다.
 // 하지 않는 일: 사용자가 불러온 PDF·사진은 절대 보관하지 않는다. (보관 목록은 아래 고정된 파일뿐)
 
-const VERSION = 'e2653c0b51ae';
+const VERSION = '69e82895ca0a';
 const CACHE = 'anshim-pdf-' + VERSION;
 
 // 처음 접속할 때 바로 보관하는 핵심 파일
@@ -20,8 +20,8 @@ const CORE = [
   'lib/pdf-lib/pdf-lib.min.js',
   'lib/pdfjs/pdf.min.mjs',
   'lib/pdfjs/pdf.worker.min.mjs',
-  'style.css?v=20',
-  'app.js?v=21',
+  'style.css?v=21',
+  'app.js?v=22',
   'style.css?v=18',
   'page.js?v=18'
 ];
@@ -36,6 +36,8 @@ const REST = [
   'lib/fonts/NanumGothic-Bold.ttf',
   'lib/fonts/NanumGothic-Regular.ttf',
   'lib/fonts/OFL.txt',
+  'lib/hwpx/LICENSE.txt',
+  'lib/hwpx/header.xml',
   'lib/pdf-lib/LICENSE.md',
   'lib/pdf-lib/LICENSE.txt',
   'lib/pdfjs/LICENSE',

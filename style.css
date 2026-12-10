@@ -385,6 +385,7 @@ body { padding-bottom: 120px; }
   cursor: pointer;
 }
 .btn-primary:disabled { opacity: 0.6; cursor: default; }
+.btn-primary.btn-hwpx { margin-top: 8px; background: #2b5797; }
 .msg.warn { color: #9a5b00; font-weight: 600; }
 .msg.good { color: var(--ok); font-weight: 600; }
 

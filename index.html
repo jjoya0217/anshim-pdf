@@ -24,7 +24,7 @@
   ">
 
   <title>안심 PDF 도구</title>
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -98,7 +98,7 @@
 
     <!-- 5. 이미지로 저장 (4단계) -->
     <section class="card" id="imgCard" hidden>
-      <h2>이미지로 저장</h2>
+      <h2>이미지·한글 파일로 저장</h2>
       <p class="hint" id="imgTarget">선택한 쪽이 없으면 전체 쪽을 저장합니다.</p>
       <div class="opt-row">
         <span class="opt-label">형식</span>
@@ -111,6 +111,8 @@
         <label class="chip"><input type="radio" name="imgDpi" value="300"> 선명 <small>300dpi</small></label>
       </div>
       <button type="button" class="btn-primary" id="imgBtn">이미지로 저장</button>
+      <button type="button" class="btn-primary btn-hwpx" id="hwpxBtn">한글 파일(HWPX)로 저장</button>
+      <p class="hint">한글 파일은 쪽마다 위 형식·선명도의 그림 한 장씩 들어갑니다. 한글에서 그림 위에 바로 글을 쓸 수 있습니다. (그림 속 글자는 고칠 수 없음)</p>
       <p class="msg" id="imgMsg" hidden></p>
     </section>
 
@@ -191,6 +193,6 @@
 
   <!-- 라이브러리는 모두 이 웹앱 폴더(lib) 안에 들어 있다. 외부 CDN을 쓰지 않는다. -->
   <script src="lib/pdf-lib/pdf-lib.min.js"></script>
-  <script type="module" src="app.js?v=21"></script>
+  <script type="module" src="app.js?v=22"></script>
 </body>
 </html>

@@ -66,6 +66,7 @@ const els = {
   imgCard: $('imgCard'),
   imgTarget: $('imgTarget'),
   imgBtn: $('imgBtn'),
+  hwpxBtn: $('hwpxBtn'),
   imgMsg: $('imgMsg'),
 };
 
@@ -2474,6 +2475,7 @@ function renderImgCard() {
     : `선택한 쪽이 없어 전체 ${state.pages.length}쪽을 저장합니다. (위에서 쪽을 누르면 그 쪽만 저장)`;
   const total = n || state.pages.length;
   els.imgBtn.textContent = total === 1 ? '이미지로 저장 (1장)' : `이미지로 저장 (${total}장 → ZIP)`;
+  els.hwpxBtn.textContent = `한글 파일(HWPX)로 저장 (${total}쪽)`;
 }
 
 async function exportImages() {
@@ -2550,6 +2552,131 @@ async function pageImage(p, fmt, dpi) {
   const blob = await new Promise((ok) => canvas.toBlob(ok, type, 0.9));
   canvas.width = canvas.height = 0;
   return new Uint8Array(await blob.arrayBuffer());
+}
+
+// =====================================================================
+// 5-6. 한글 파일(HWPX)로 저장: 선택한 쪽(없으면 전체)을 쪽마다 그림 한 장으로 넣는다
+// =====================================================================
+//  - .hwpx = 한글 표준 문서(KS X 6101). ZIP 묶음 안에 XML 문서와 그림이 들어 있는 형식.
+//  - 쪽 모양 그대로 그림으로 넣어서 한글에서 열면 PDF와 똑같이 보인다. (그림 속 글자는 고칠 수 없음)
+//  - 그림은 '글 뒤로' 배치하므로, 한글에서 그 위에 글을 바로 쓸 수 있다.
+//  - 글자 모양·문단 모양 목록(header.xml)은 한글로 만든 빈 문서의 것을 그대로 쓴다. (lib/hwpx, MIT)
+//  - 쪽 크기가 다르면(가로 쪽 등) 구역을 나눠 쪽마다 맞는 용지 크기를 쓴다.
+//  ※ 한글 단위: 1pt = 100 HWPUNIT.  그림의 원래 크기(imgDim)는 '픽셀 × 75'로 적는다 (한글이 만든 파일과 같은 방식).
+
+els.hwpxBtn.addEventListener('click', exportHwpx);
+
+let hwpxHeader = null;   // lib/hwpx/header.xml (한 번만 불러온다)
+const xmlEsc = (s) => s.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+
+async function exportHwpx() {
+  const targets = exportTargets();
+  if (!targets.length) return;
+  const fmt = document.querySelector('input[name="imgFmt"]:checked').value;   // png | jpg
+  const dpi = Number(document.querySelector('input[name="imgDpi"]:checked').value);
+  const base = cleanName(els.nameInput.value || suggestName()).replace(/\.pdf$/, '');
+
+  els.hwpxBtn.disabled = true;
+  els.imgBtn.disabled = true;
+  showImgMsg('');
+  try {
+    hwpxHeader ||= await (await fetch('lib/hwpx/header.xml')).text();
+    const pics = [];
+    for (const [k, p] of targets.entries()) {
+      els.hwpxBtn.textContent = `한글 파일 만드는 중… ${k + 1}/${targets.length}쪽`;
+      const file = state.files.find((f) => f.id === p.fileId);
+      const page = await file.pdf.getPage(p.index + 1);
+      const v = page.getViewport({ scale: 1, rotation: (page.rotate + p.rot) % 360 });   // 화면에 보이는 크기 (pt)
+      pics.push({
+        bytes: await pageImage(p, fmt, dpi),
+        W: Math.round(v.width * 100), H: Math.round(v.height * 100),        // HWPUNIT
+        pxW: Math.round((v.width * dpi) / 72), pxH: Math.round((v.height * dpi) / 72),
+        name: `image${k + 1}.${fmt}`, id: `image${k + 1}`,
+      });
+    }
+    const bytes = buildHwpx(pics, fmt, base);
+    const fileName = `${base}.hwpx`;
+    downloadBlob(bytes, fileName, 'application/hwp+zip');
+    const masked = targets.filter((p) => p.masks.length).length;
+    showImgMsg(`저장했습니다: ${fileName} (${pics.length}쪽 · ${formatSize(bytes.length)})`
+      + (masked ? `\n✔ 가린 영역이 있는 ${masked}쪽은 가린 상태로 들어갔습니다.` : ''), 'good');
+  } catch (err) {
+    console.error(err);
+    showImgMsg(`한글 파일을 만드는 중 문제가 생겼습니다. 선명도를 '보통'으로 낮춰 보세요. (${err?.message || err})`, 'bad');
+  } finally {
+    els.hwpxBtn.disabled = false;
+    els.imgBtn.disabled = false;
+    renderImgCard();
+  }
+}
+
+// 그림들 → .hwpx 파일 바이트
+function buildHwpx(pics, fmt, title) {
+  // 같은 크기의 쪽이 이어지면 한 구역으로 묶는다
+  const sections = [];
+  for (const pic of pics) {
+    const last = sections.at(-1);
+    if (last && last[0].W === pic.W && last[0].H === pic.H) last.push(pic);
+    else sections.push([pic]);
+  }
+  const enc = new TextEncoder();
+  const xml = (s) => enc.encode(s);
+  const mime = fmt === 'png' ? 'image/png' : 'image/jpg';   // 한글이 쓰는 표기 그대로
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+
+  const contentHpf = `${head}
+<opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id=""><opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language><opf:meta name="creator" content="text"/><opf:meta name="subject" content="text"/><opf:meta name="description" content="text"/><opf:meta name="keyword" content="text"/></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>${
+    pics.map((p) => `<opf:item id="${p.id}" href="BinData/${p.name}" media-type="${mime}" isEmbeded="1"/>`).join('')}${
+    sections.map((_, i) => `<opf:item id="section${i}" href="Contents/section${i}.xml" media-type="application/xml"/>`).join('')
+  }<opf:item id="settings" href="settings.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/>${
+    sections.map((_, i) => `<opf:itemref idref="section${i}" linear="yes"/>`).join('')}</opf:spine></opf:package>`;
+
+  const PKG = 'http://www.hancom.co.kr/hwpml/2016/meta/pkg#';
+  const part = (path, type) => `<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="${PKG}" rdf:resource="${path}"/></rdf:Description><rdf:Description rdf:about="${path}"><rdf:type rdf:resource="${PKG}${type}"/></rdf:Description>`;
+  const containerRdf = `${head}
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">${part('Contents/header.xml', 'HeaderFile')}${
+    sections.map((_, i) => part(`Contents/section${i}.xml`, 'SectionFile')).join('')
+  }<rdf:Description rdf:about=""><rdf:type rdf:resource="${PKG}Document"/></rdf:Description></rdf:RDF>`;
+
+  const files = [
+    { name: 'mimetype', bytes: xml('application/hwp+zip') },   // 맨 앞, 압축 없이 (형식 규칙)
+    { name: 'version.xml', bytes: xml(`${head}
+<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="12, 0, 0, 0 WIN32LEWindows_10"/>`) },
+    { name: 'Contents/header.xml', bytes: xml(hwpxHeader.replace('secCnt="1"', `secCnt="${sections.length}"`)) },
+    ...sections.map((sec, i) => ({ name: `Contents/section${i}.xml`, bytes: xml(hwpxSection(sec)) })),
+    ...pics.map((p) => ({ name: `BinData/${p.name}`, bytes: p.bytes })),
+    { name: 'settings.xml', bytes: xml(`${head}
+<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="0"/></ha:HWPApplicationSetting>`) },
+    { name: 'Preview/PrvText.txt', bytes: xml(title) },
+    { name: 'Contents/content.hpf', bytes: xml(contentHpf) },
+    { name: 'META-INF/container.xml', bytes: xml(`${head}
+<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/><ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/><ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/></ocf:rootfiles></ocf:container>`) },
+    { name: 'META-INF/container.rdf', bytes: xml(containerRdf) },
+    { name: 'META-INF/manifest.xml', bytes: xml(`${head}
+<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>`) },
+  ];
+  return makeZip(files);
+}
+
+// 구역 하나: 여백 0인 용지에 쪽마다 문단 하나 + 용지 전체를 덮는 그림 (글 뒤로)
+let hwpxObjId = 1000;
+function hwpxSection(pics) {
+  const { W, H } = pics[0];
+  const land = W > H;   // 한글은 용지 너비·높이를 늘 세로 방향으로 적고, 가로는 landscape="NARROWLY"로 표시한다
+  const secPr = `<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="1" memoShapeIDRef="1" textVerticalWidthHead="0" masterPageCnt="0"><hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/><hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/><hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/><hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/><hp:pagePr landscape="${land ? 'NARROWLY' : 'WIDELY'}" width="${Math.min(W, H)}" height="${Math.max(W, H)}" gutterType="LEFT_ONLY"><hp:margin header="0" footer="0" gutter="0" left="0" right="0" top="0" bottom="0"/></hp:pagePr><hp:footNotePr><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="1"/><hp:noteLine length="-1" type="SOLID" width="0.25 mm" color="#000000"/><hp:noteSpacing betweenNotes="283" belowLine="0" aboveLine="1000"/><hp:numbering type="CONTINUOUS" newNum="1"/><hp:placement place="EACH_COLUMN" beneathText="0"/></hp:footNotePr><hp:endNotePr><hp:autoNumFormat type="ROMAN_SMALL" userChar="" prefixChar="" suffixChar="" supscript="1"/><hp:noteLine length="-1" type="SOLID" width="0.25 mm" color="#000000"/><hp:noteSpacing betweenNotes="0" belowLine="0" aboveLine="1000"/><hp:numbering type="CONTINUOUS" newNum="1"/><hp:placement place="END_OF_DOCUMENT" beneathText="0"/></hp:endNotePr><hp:pageBorderFill type="BOTH" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill><hp:pageBorderFill type="EVEN" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill><hp:pageBorderFill type="ODD" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`;
+
+  const pic = (p) => {
+    const dW = Math.round(p.pxW * 75), dH = Math.round(p.pxH * 75);
+    const id = ++hwpxObjId;
+    return `<hp:pic id="${id}" zOrder="${id}" numberingType="PICTURE" textWrap="BEHIND_TEXT" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${id + 500000}" reverse="0"><hp:offset x="0" y="0"/><hp:orgSz width="${p.W}" height="${p.H}"/><hp:curSz width="${p.W}" height="${p.H}"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" centerX="${Math.round(p.W / 2)}" centerY="${Math.round(p.H / 2)}" rotateimage="1"/><hp:renderingInfo><hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/><hc:scaMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/><hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/></hp:renderingInfo><hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${p.W}" y="0"/><hc:pt2 x="${p.W}" y="${p.H}"/><hc:pt3 x="0" y="${p.H}"/></hp:imgRect><hp:imgClip left="0" right="${dW}" top="0" bottom="${dH}"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hp:imgDim dimwidth="${dW}" dimheight="${dH}"/><hc:img binaryItemIDRef="${p.id}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:effects/><hp:sz width="${p.W}" widthRelTo="ABSOLUTE" height="${p.H}" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="0" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic>`;
+  };
+
+  const paras = pics.map((p, k) =>
+    `<hp:p paraPrIDRef="1" styleIDRef="0" pageBreak="${k ? 1 : 0}" columnBreak="0" merged="0">`
+    + (k ? '' : `<hp:run charPrIDRef="0">${secPr}</hp:run>`)
+    + `<hp:run charPrIDRef="0">${pic(p)}<hp:t/></hp:run></hp:p>`);
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">${paras.join('')}</hs:sec>`;
 }
 
 function downloadBlob(bytes, fileName, type) {
